@@ -1,0 +1,219 @@
+# Sparse Attention Semantic Spec v0.1
+#
+# 使用方式：
+#   复制本文件，修改 name、domains、head_mapping、visibility、score、outputs 等字段，
+#   用它声明一个 sparse attention 的数学语义。
+#
+# 注意：
+#   本文件只描述数学语义，不描述 kernel 的 tile size、stride、program id、
+#   shared memory、launch grid 等实现细节。
+
+spec_version: "sparse_attn_semantics_v0.1"
+name: "example_block_sparse_causal_attention"
+description: "Block-sparse causal attention forward semantics."
+
+# -----------------------------------------------------------------------------
+# 1. 逻辑维度
+# -----------------------------------------------------------------------------
+
+domains:
+  # 可以填具体整数，也可以填符号。
+  batch_size: "B"
+
+  # capacity 是张量物理 shape 中的序列长度。
+  # valid_len 是每个 batch 的有效长度；无 padding 时可以令 valid_len = capacity。
+  query:
+    capacity: "Q_CAP"
+    valid_len: "Lq(b)"
+    num_heads: "Hq"
+
+  key_value:
+    capacity: "KV_CAP"
+    valid_len: "Lkv(b)"
+    num_heads: "Hkv"
+
+  qk_dim: "D"
+  value_dim: "Dv"
+
+# -----------------------------------------------------------------------------
+# 2. 逻辑张量
+# -----------------------------------------------------------------------------
+
+tensors:
+  # 这里只声明逻辑 shape，不声明物理 layout/stride。
+  # 物理 layout 应在后续 kernel_binding 中单独描述。
+  Q:
+    shape: ["B", "Hq", "Q_CAP", "D"]
+    element: "Q[b,hq,i,r]"
+  K:
+    shape: ["B", "Hkv", "KV_CAP", "D"]
+    element: "K[b,hkv,j,r]"
+  V:
+    shape: ["B", "Hkv", "KV_CAP", "Dv"]
+    element: "V[b,hkv,j,dv]"
+  O:
+    shape: ["B", "Hq", "Q_CAP", "Dv"]
+    element: "O[b,hq,i,dv]"
+  LSE:
+    # 可选输出。若 kernel 不输出 LSE，可在 outputs.materialized 中不列它。
+    shape: ["B", "Hq", "Q_CAP"]
+    element: "LSE[b,hq,i]"
+    optional: true
+
+# -----------------------------------------------------------------------------
+# 3. Query head 到 KV head 的映射
+# -----------------------------------------------------------------------------
+
+head_mapping:
+  # 可选: "mha" | "mqa" | "gqa" | "custom"
+  #
+  # mha:    Hq = Hkv, map_head(hq) = hq
+  # mqa:    Hkv = 1,  map_head(hq) = 0
+  # gqa:    Hq % Hkv = 0, map_head(hq) = floor(hq / (Hq / Hkv))
+  # custom: 使用 mapping_table[hq]
+  mode: "gqa"
+  mapping_table: null
+
+# -----------------------------------------------------------------------------
+# 4. 稀疏可见性
+# -----------------------------------------------------------------------------
+
+visibility:
+  # 选择一种基础可见性来源。
+  # 可选: "dense" | "token_mask" | "block_mask" | "sliding_window" | "sink_window"
+  type: "block_mask"
+
+  # 是否额外叠加 causal 条件 j <= i。
+  causal: true
+
+  # 是否只允许有效长度内的 query/key token 参与 attention。
+  use_sequence_lengths: true
+
+  token_mask:
+    # visibility.type = "token_mask" 时使用。
+    name: "token_mask"
+    shape: ["B", "Hq", "Q_CAP", "KV_CAP"]
+    value_type: "bool"
+
+  block_mask:
+    # visibility.type = "block_mask" 时使用。
+    name: "block_mask"
+    q_block_size: "Bq"
+    kv_block_size: "Bk"
+
+    # block mask 的 head 维含义。
+    # 可选:
+    #   "q_head"  : block mask 按 query head hq 区分
+    #   "kv_head" : block mask 按 map_head(hq) 后的 KV head 区分
+    #   "shared"  : 所有 head 共用同一份 block mask
+    head_binding: "q_head"
+
+    # 可选:
+    #   "dense_block_bool": block_mask[b,hm,qb,kb] 是 bool
+    #   "block_index_list": 每个 query block 给出可见 kv block 列表
+    representation: "dense_block_bool"
+
+    dense_block_bool:
+      shape: ["B", "Hq", "ceil_div(Q_CAP,Bq)", "ceil_div(KV_CAP,Bk)"]
+      value_type: "bool"
+
+    block_index_list:
+      max_blocks_per_row: "MAX_BLOCKS_PER_Q_BLOCK"
+      num_blocks:
+        shape: ["B", "Hq", "ceil_div(Q_CAP,Bq)"]
+        element: "num_blocks[b,hm,qb]"
+      col_indices:
+        shape: ["B", "Hq", "ceil_div(Q_CAP,Bq)", "MAX_BLOCKS_PER_Q_BLOCK"]
+        element: "col_indices[b,hm,qb,t]"
+      no_duplicates: true
+      sorted_indices_required: false
+
+  sliding_window:
+    # visibility.type = "sliding_window" 时使用。
+    # mode 可选: "causal_local" | "bidirectional_local"
+    mode: "causal_local"
+    left_window: "W_left"
+    right_window: 0
+
+  sink_window:
+    # visibility.type = "sink_window" 时使用。
+    num_sink_tokens: "S_sink"
+    recent_window: "W_recent"
+
+  empty_set_behavior: "forbidden"
+
+# -----------------------------------------------------------------------------
+# 5. Score 语义
+# -----------------------------------------------------------------------------
+
+score:
+  # v0.1 默认描述标准 scaled dot-product score。
+  scale: "1 / sqrt(D)"
+
+  # v0.1 建议保持 none。若要扩展 bias/ALiBi/softcap，应先扩展 schema。
+  bias: "none"
+  score_mod: "none"
+
+# -----------------------------------------------------------------------------
+# 6. Softmax 与输出
+# -----------------------------------------------------------------------------
+
+softmax:
+  # max_subtract 与普通 softmax 数学等价，也方便对齐 online softmax kernel。
+  stabilization: "max_subtract"
+
+outputs:
+  # kernel/spec 期望真正 materialize 的输出。
+  # 若 kernel 也输出 logsumexp，可加入 "LSE"。
+  materialized:
+    - "O"
+
+# -----------------------------------------------------------------------------
+# 7. 数值语义
+# -----------------------------------------------------------------------------
+
+numeric:
+  # 第一版建议用 real_equivalence：先验证数学实数语义一致。
+  semantic_equivalence: "real_equivalence"
+
+  # 如果暂时不验证浮点误差界，保持 not_checked。
+  fp_error_policy:
+    mode: "not_checked"
+    tolerance: null
+
+# -----------------------------------------------------------------------------
+# 8. 数学定义摘要
+# -----------------------------------------------------------------------------
+
+definitions:
+  # verifier 会把上面的配置归一化为下面这些数学对象。
+  # 通常不需要改这里，除非你在扩展 spec 的语义。
+  valid_query: "0 <= i < Lq(b)"
+  valid_key: "0 <= j < Lkv(b)"
+  map_head: "defined by head_mapping"
+  visible_set: "S(b,hq,i) = { j | allow(b,hq,i,j) }"
+  score: "score(b,hq,i,j) = dot(Q[b,hq,i,:], K[b,map_head(hq),j,:]) * scale"
+  probability: "P(b,hq,i,j) = softmax over j in S(b,hq,i)"
+  output: "O[b,hq,i,dv] = sum_{j in S(b,hq,i)} P(b,hq,i,j) * V[b,map_head(hq),j,dv]"
+  lse: "LSE[b,hq,i] = log(sum_{j in S(b,hq,i)} exp(score(b,hq,i,j)))"
+
+# -----------------------------------------------------------------------------
+# 9. 用户声明的前置条件
+# -----------------------------------------------------------------------------
+
+assumptions:
+  - "B > 0"
+  - "Q_CAP > 0"
+  - "KV_CAP > 0"
+  - "Hq > 0"
+  - "Hkv > 0"
+  - "D > 0"
+  - "Dv > 0"
+  - "forall b. 0 <= Lq(b) AND Lq(b) <= Q_CAP"
+  - "forall b. 0 <= Lkv(b) AND Lkv(b) <= KV_CAP"
+  - "if head_mapping.mode == mha, then Hq == Hkv"
+  - "if head_mapping.mode == mqa, then Hkv == 1"
+  - "if head_mapping.mode == gqa, then Hq % Hkv == 0"
+  - "if head_mapping.mode == custom, then len(mapping_table) == Hq"
+  - "if visibility.type == block_mask, then Bq > 0 AND Bk > 0"
+  - "if visibility.empty_set_behavior == forbidden, then every valid query has at least one visible key"

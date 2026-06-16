@@ -1,0 +1,9 @@
+kernel=diagonal_attention_kernel
+spec=specs/diagonal_sparse_attention_v0.1.yaml
+shape=(1, 1, 128, 16)
+dtype=float32
+n_elements=2048
+block_size=256
+grid=(8,)
+primary_ir=ttir
+secondary_ir=ttgir

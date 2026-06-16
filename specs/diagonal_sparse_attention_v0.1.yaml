@@ -1,0 +1,167 @@
+# Sparse Attention Semantic Spec v0.1
+#
+# 第一个 pipeline 打通用例：diagonal sparse attention。
+# 语义：
+#   对每个有效 query token i，只允许 attend key token j = i。
+#   因此 S(b,hq,i) = { i }，softmax 概率恒为 1，
+#   输出 O[b,hq,i,dv] = V[b,map_head(hq),i,dv]。
+
+spec_version: "sparse_attn_semantics_v0.1"
+name: "diagonal_sparse_attention"
+description: "Each query token attends only the key/value token at the same position."
+
+# -----------------------------------------------------------------------------
+# 1. 逻辑维度
+# -----------------------------------------------------------------------------
+
+domains:
+  batch_size: 1
+
+  query:
+    capacity: 128
+    valid_len: 128
+    num_heads: 1
+
+  key_value:
+    capacity: 128
+    valid_len: 128
+    num_heads: 1
+
+  qk_dim: 16
+  value_dim: 16
+
+# -----------------------------------------------------------------------------
+# 2. 逻辑张量
+# -----------------------------------------------------------------------------
+
+tensors:
+  Q:
+    shape: [1, 1, 128, 16]
+    element: "Q[b,hq,i,r]"
+  K:
+    shape: [1, 1, 128, 16]
+    element: "K[b,hkv,j,r]"
+  V:
+    shape: [1, 1, 128, 16]
+    element: "V[b,hkv,j,dv]"
+  O:
+    shape: [1, 1, 128, 16]
+    element: "O[b,hq,i,dv]"
+  LSE:
+    shape: [1, 1, 128]
+    element: "LSE[b,hq,i]"
+    optional: true
+
+# -----------------------------------------------------------------------------
+# 3. Query head 到 KV head 的映射
+# -----------------------------------------------------------------------------
+
+head_mapping:
+  mode: "mha"
+  mapping_table: null
+
+# -----------------------------------------------------------------------------
+# 4. 稀疏可见性
+# -----------------------------------------------------------------------------
+
+visibility:
+  # causal_local + left_window = 0 给出 j = i。
+  type: "sliding_window"
+  causal: true
+  use_sequence_lengths: true
+
+  token_mask:
+    name: "token_mask"
+    shape: [1, 1, 128, 128]
+    value_type: "bool"
+
+  block_mask:
+    name: "block_mask"
+    q_block_size: 1
+    kv_block_size: 1
+    head_binding: "q_head"
+    representation: "dense_block_bool"
+    dense_block_bool:
+      shape: [1, 1, 128, 128]
+      value_type: "bool"
+    block_index_list:
+      max_blocks_per_row: 1
+      num_blocks:
+        shape: [1, 1, 128]
+        element: "num_blocks[b,hm,qb]"
+      col_indices:
+        shape: [1, 1, 128, 1]
+        element: "col_indices[b,hm,qb,t]"
+      no_duplicates: true
+      sorted_indices_required: true
+
+  sliding_window:
+    mode: "causal_local"
+    left_window: 0
+    right_window: 0
+
+  sink_window:
+    num_sink_tokens: 0
+    recent_window: 0
+
+  empty_set_behavior: "forbidden"
+
+# -----------------------------------------------------------------------------
+# 5. Score 语义
+# -----------------------------------------------------------------------------
+
+score:
+  scale: "1 / sqrt(D)"
+  bias: "none"
+  score_mod: "none"
+
+# -----------------------------------------------------------------------------
+# 6. Softmax 与输出
+# -----------------------------------------------------------------------------
+
+softmax:
+  stabilization: "max_subtract"
+
+outputs:
+  materialized:
+    - "O"
+
+# -----------------------------------------------------------------------------
+# 7. 数值语义
+# -----------------------------------------------------------------------------
+
+numeric:
+  semantic_equivalence: "real_equivalence"
+  fp_error_policy:
+    mode: "not_checked"
+    tolerance: null
+
+# -----------------------------------------------------------------------------
+# 8. 数学定义摘要
+# -----------------------------------------------------------------------------
+
+definitions:
+  valid_query: "0 <= i < 128"
+  valid_key: "0 <= j < 128"
+  map_head: "map_head(hq) = hq"
+  visible_set: "S(b,hq,i) = { i }"
+  score: "score(b,hq,i,j) = dot(Q[b,hq,i,:], K[b,map_head(hq),j,:]) / sqrt(16)"
+  probability: "P(b,hq,i,i) = 1"
+  output: "O[b,hq,i,dv] = V[b,map_head(hq),i,dv]"
+  lse: "LSE[b,hq,i] = score(b,hq,i,i)"
+
+# -----------------------------------------------------------------------------
+# 9. 用户声明的前置条件
+# -----------------------------------------------------------------------------
+
+assumptions:
+  - "B = 1"
+  - "Q_CAP = 128"
+  - "KV_CAP = 128"
+  - "Lq = 128"
+  - "Lkv = 128"
+  - "Hq = 1"
+  - "Hkv = 1"
+  - "D = 16"
+  - "Dv = 16"
+  - "forall valid i. S(b,hq,i) = { i }"
