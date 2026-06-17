@@ -36,6 +36,29 @@
   - Ran `scripts/verify_diagonal.py`; verification passed.
   - Added `/data0/xs/verify/doc/first_verify_pipeline.md` documenting the current end-to-end pipeline and next gaps.
   - Removed hard-coded `B == 1` parser restriction and generalized diagonal proof wording/index mapping over arbitrary B; retained compatibility obligations for `Hq == Hkv` and `Q_CAP == KV_CAP` where required by the flat-copy kernel effect.
+  - Fixed misleading hard-coded `pass` proof steps: proof steps now distinguish checked obligations from derived conclusions, and derived refinement depends on checked obligations.
+  - Recorded user critique that the current toy verifier diverges from the intended verifier model: it still checks spec-internal relationships and uses kernel-specific TTIR pattern matching rather than general IR semantic extraction.
+  - Recorded user critique that comparing `src=V,dst=O` is a diagonal-only degeneration; target verifier must reason about score, visible keys, softmax/online-softmax, V contribution, and final O semantics.
+  - Updated `/data0/xs/verify/doc/ir_extraction_design.md` and `/data0/xs/verify/doc/first_verify_pipeline.md` to mark the current diagonal verifier as a smoke test and avoid treating it as the target architecture.
+  - Created `/data0/xs/verify/doc/current_understanding_and_refactor_plan.md` summarizing the agreed direction, current repo status, mistakes to avoid, TTIR symbolic interpreter design, loc metadata usage, and refactor plan.
+  - Marked Phase 3b complete and added Phase 5 for the symbolic interpreter refactor.
+  - Started Phase 5: fixed stale binding wording in diagonal kernel comments and added symbolic expression/effect IR skeleton under `/data0/xs/verify/src/sparse_verify/symbolic/`.
+  - Added a second concrete non-degenerate spec `/data0/xs/verify/specs/sliding_window3_attention_v0.1.yaml` with explicit no-padding scope.
+  - Added a Triton reference kernel `/data0/xs/verify/src/sparse_verify/kernels/sliding_window3_attention.py` that explicitly computes score, softmax, V contribution, and O for causal window size 3.
+  - Added scripts to run and dump IR for the sliding-window3 kernel.
+  - Implemented `/data0/xs/verify/src/sparse_verify/symbolic/ttir_interpreter.py`, a lightweight TTIR symbolic interpreter that tracks SSA expressions, pointer offsets, loads, stores, simple reductions, and loc provenance.
+  - Added `/data0/xs/verify/src/sparse_verify/symbolic/analysis.py` to collect loads/constants from symbolic expressions.
+  - Added `/data0/xs/verify/scripts/interpret_ttir_effects.py` to print interpreted `StoreEffect` summaries for diagonal and sliding-window3 TTIR.
+  - Added `/data0/xs/verify/src/sparse_verify/attention/` scaffolding for spec IR, obligation reports, and low-level effect checking.
+  - Added `/data0/xs/verify/scripts/check_ttir_effects.py` to compare current spec instances against interpreted TTIR effects.
+  - Added intentional negative kernel `/data0/xs/verify/src/sparse_verify/kernels/negative_shifted_diagonal_attention.py` plus `/data0/xs/verify/scripts/dump_negative_shifted_diagonal_ir.py`; it reads `V[idx+1]` and should fail diagonal semantics.
+  - Marked Phase 5 complete and opened Phase 6 for structured attention-level lifting.
+  - Added `/data0/xs/verify/src/sparse_verify/attention/kernel_effect_ir.py` and `/data0/xs/verify/src/sparse_verify/attention/lifter.py`.
+  - Implemented a first sliding-window3 lifter that extracts structured `KeyContribution` records from interpreted TTIR effects.
+  - Updated the effect checker to validate visible row deltas, Q/K/V loads, score scale/reduce, causal guards, exp numerator, denominator arity, max-subtract, and weighted V sum through the lifted attention IR.
+  - Removed the obsolete diagonal-only verifier path: `/data0/xs/verify/scripts/verify_diagonal.py`, `/data0/xs/verify/src/sparse_verify/verifier.py`, `/data0/xs/verify/src/sparse_verify/ttir.py`, `/data0/xs/verify/src/sparse_verify/spec_parser.py`, and `/data0/xs/verify/src/sparse_verify/ir.py`.
+  - Rewrote `/data0/xs/verify/doc/first_verify_pipeline.md` so diagonal now points to the unified symbolic-interpreter checker.
+  - Fixed the fallback YAML parser in `/data0/xs/verify/src/sparse_verify/config.py` so system `python3` can parse block lists such as `outputs.materialized` and `assumptions` without requiring PyYAML.
 - Files created/modified:
   - `/data0/xs/verify/doc/plan/task_plan.md`
   - `/data0/xs/verify/doc/plan/findings.md`
@@ -53,23 +76,62 @@
   - `/data0/xs/verify/artifacts/ir/diagonal_sparse_attention/`
   - `/data0/xs/verify/doc/diagonal_kernel_input.md`
   - `/data0/xs/verify/src/sparse_verify/config.py`
-  - `/data0/xs/verify/src/sparse_verify/ir.py`
-  - `/data0/xs/verify/src/sparse_verify/spec_parser.py`
-  - `/data0/xs/verify/src/sparse_verify/ttir.py`
-  - `/data0/xs/verify/src/sparse_verify/verifier.py`
-  - `/data0/xs/verify/scripts/verify_diagonal.py`
   - `/data0/xs/verify/doc/first_verify_pipeline.md`
+  - `/data0/xs/verify/doc/ir_extraction_design.md`
+  - `/data0/xs/verify/doc/current_understanding_and_refactor_plan.md`
+  - `/data0/xs/verify/src/sparse_verify/symbolic/__init__.py`
+  - `/data0/xs/verify/src/sparse_verify/symbolic/expr.py`
+  - `/data0/xs/verify/src/sparse_verify/symbolic/effects.py`
+  - `/data0/xs/verify/specs/sliding_window3_attention_v0.1.yaml`
+  - `/data0/xs/verify/src/sparse_verify/kernels/sliding_window3_attention.py`
+  - `/data0/xs/verify/scripts/run_sliding_window3_kernel.py`
+  - `/data0/xs/verify/scripts/dump_sliding_window3_ir.py`
+  - `/data0/xs/verify/src/sparse_verify/symbolic/analysis.py`
+  - `/data0/xs/verify/src/sparse_verify/symbolic/ttir_interpreter.py`
+  - `/data0/xs/verify/src/sparse_verify/attention/__init__.py`
+  - `/data0/xs/verify/src/sparse_verify/attention/spec_ir.py`
+  - `/data0/xs/verify/src/sparse_verify/attention/obligations.py`
+  - `/data0/xs/verify/src/sparse_verify/attention/effect_checker.py`
+  - `/data0/xs/verify/src/sparse_verify/attention/kernel_effect_ir.py`
+  - `/data0/xs/verify/src/sparse_verify/attention/lifter.py`
+  - `/data0/xs/verify/scripts/interpret_ttir_effects.py`
+  - `/data0/xs/verify/scripts/check_ttir_effects.py`
+  - `/data0/xs/verify/src/sparse_verify/kernels/negative_shifted_diagonal_attention.py`
+  - `/data0/xs/verify/scripts/dump_negative_shifted_diagonal_ir.py`
+  - `/data0/xs/verify/artifacts/ir/negative_shifted_diagonal_attention/`
 
 ## Test Results
 | Test | Input | Expected | Actual | Status |
 |------|-------|----------|--------|--------|
 | Run diagonal kernel | `conda activate verify && python scripts/run_diagonal_kernel.py` | O equals V | max_abs_error=0.0 | pass |
 | Dump diagonal IR | `conda activate verify && python scripts/dump_diagonal_ir.py` | TTIR/TTGIR/PTX artifacts generated | artifacts generated | pass |
-| Verify diagonal spec vs TTIR | `conda activate verify && python scripts/verify_diagonal.py` | verification status pass | verification status pass | pass |
+| Run diagonal kernel after `load_spec_dims` rename | `conda activate verify && python scripts/run_diagonal_kernel.py` | O equals V | max_abs_error=0.0 | pass |
+| Run sliding-window3 kernel | `conda activate verify && python scripts/run_sliding_window3_kernel.py` | Match PyTorch reference | max_abs_error=1.7881393432617188e-07 | pass |
+| Dump diagonal IR after rename | `conda activate verify && python scripts/dump_diagonal_ir.py` | TTIR/TTGIR/PTX artifacts generated | artifacts generated | pass |
+| Dump sliding-window3 IR | `conda activate verify && python scripts/dump_sliding_window3_ir.py` | TTIR/TTGIR/PTX artifacts generated | artifacts generated | pass |
+| Interpret diagonal TTIR | `PYTHONPATH=src python3 scripts/interpret_ttir_effects.py diagonal` | One O store, one V load | store_count=1, loads_by_base={'v_ptr': 1} | pass |
+| Interpret sliding-window3 TTIR | `PYTHONPATH=src python3 scripts/interpret_ttir_effects.py sliding_window3` | One O store, Q/K/V loads recovered | store_count=1, loads_by_base includes q/k/v | pass |
+| Check diagonal interpreted effects | `PYTHONPATH=src python3 scripts/check_ttir_effects.py diagonal` | pass | pass | pass |
+| Check sliding-window3 interpreted effects | `PYTHONPATH=src python3 scripts/check_ttir_effects.py sliding_window3` | pass | pass | pass |
+| Check sliding-window3 with system python | `python3 scripts/check_ttir_effects.py sliding_window3` | pass without requiring PyYAML | pass | pass |
+| Fallback YAML parser without PyYAML | forced `import yaml` to raise `ModuleNotFoundError`, then loaded both spec files | parse block lists | parsed `outputs.materialized` and `assumptions` | pass |
+| Dump negative shifted diagonal IR | `conda activate verify && python scripts/dump_negative_shifted_diagonal_ir.py` | TTIR/TTGIR/PTX artifacts generated | artifacts generated | pass |
+| Negative shifted diagonal check | `PYTHONPATH=src python3 scripts/check_ttir_effects.py specs/diagonal_sparse_attention_v0.1.yaml artifacts/ir/negative_shifted_diagonal_attention/negative_shifted_diagonal_attention_kernel.ttir` | fail | fail at `diagonal_singleton_value` because V offset is `idx + 1` | pass |
+| Python compile check | `python3 -m compileall -q src scripts` | no syntax errors | no output | pass |
+
+## Design Corrections
+- The obsolete `verify_diagonal.py` path has been removed. Diagonal now runs through `scripts/check_ttir_effects.py diagonal`.
+- Future implementation must avoid hard-coding relationships like `B=1` or `Hq=Hkv` as parser/verifier assumptions unless they are explicit cross-side obligations.
+- Kernel analysis should move toward symbolic interpretation of TTIR/TTGIR: track SSA values, masks, pointer offsets, loads/stores, reductions, and output effects.
+- Verification should compare spec-derived semantic facts with kernel-derived semantic facts: shape/layout, coverage, mask, score/value contribution, and output mapping.
+- `loc` metadata in TTIR should be used for provenance/debugging/report generation, not as a trusted proof mechanism.
+- Future LLM assistance may be useful as a hinting layer, but the trusted core should be symbolic IR interpretation and formal/computable obligations.
+- Phase 6 now has a first structured sliding-window3 lifter. The remaining scaffold is affine offset/guard canonicalization and generalizing beyond this hand-written schedule.
 
 ## Error Log
 | Timestamp | Error | Attempt | Resolution |
 |-----------|-------|---------|------------|
+| 2026-06-16 | Default shell lacks `python` command | Ran planning catch-up with `python` | Re-ran with `python3`; conda `verify` still provides `python` after activation. |
 
 ## 5-Question Reboot Check
 | Question | Answer |

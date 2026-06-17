@@ -25,37 +25,68 @@ def load_yaml(path: str | Path) -> dict[str, Any]:
 
 def _load_simple_yaml(text: str) -> dict[str, Any]:
     root: dict[str, Any] = {}
-    stack: list[tuple[int, dict[str, Any]]] = [(-1, root)]
+    stack: list[tuple[int, Any, Any, str | int | None]] = [(-1, root, None, None)]
 
     for raw_line in text.splitlines():
         line = raw_line.split("#", 1)[0].rstrip()
         if not line.strip():
             continue
-        if line.lstrip().startswith("- "):
-            raise ValueError("fallback YAML loader does not support top-level list items")
 
         indent = len(line) - len(line.lstrip(" "))
-        key, sep, value = line.strip().partition(":")
+        stripped = line.strip()
+
+        if stripped.startswith("- "):
+            while stack and indent <= stack[-1][0]:
+                stack.pop()
+            if not stack:
+                raise ValueError("fallback YAML loader found a list item without a parent")
+
+            top_indent, container, parent, parent_key = stack[-1]
+            if isinstance(container, dict) and not container:
+                if parent is None or parent_key is None:
+                    raise ValueError("fallback YAML loader cannot convert root mapping to a list")
+                container = []
+                if isinstance(parent, dict):
+                    parent[parent_key] = container
+                elif isinstance(parent, list) and isinstance(parent_key, int):
+                    parent[parent_key] = container
+                stack[-1] = (top_indent, container, parent, parent_key)
+
+            if not isinstance(container, list):
+                raise ValueError("fallback YAML loader found a list item under a mapping value")
+
+            item = stripped[2:].strip()
+            if item == "":
+                child: dict[str, Any] = {}
+                container.append(child)
+                stack.append((indent, child, container, len(container) - 1))
+            else:
+                container.append(_parse_scalar_or_list(item))
+            continue
+
+        key, sep, value = stripped.partition(":")
         if not sep:
             continue
 
         while stack and indent <= stack[-1][0]:
             stack.pop()
         parent = stack[-1][1]
+        if not isinstance(parent, dict):
+            raise ValueError("fallback YAML loader only supports mapping entries under mappings")
 
         value = value.strip()
         if value == "":
             child: dict[str, Any] = {}
             parent[key] = child
-            stack.append((indent, child))
+            stack.append((indent, child, parent, key))
         else:
             parent[key] = _parse_scalar_or_list(value)
 
     return root
 
 
-def load_diagonal_spec_instance(path: str | Path) -> dict[str, int]:
-    """Load the concrete dimensions from the first diagonal spec.
+def load_spec_dims(path: str | Path) -> dict[str, int]:
+    """Load concrete dimensions from a spec instance.
 
     This keeps the prototype scripts independent of PyYAML while the schema is
     still moving. The full verifier should replace this with a real schema parser.
@@ -74,10 +105,16 @@ def load_diagonal_spec_instance(path: str | Path) -> dict[str, int]:
             "Dv": int(domains["value_dim"]),
         }
     except ValueError:
-        return _load_diagonal_spec_instance_by_scan(Path(path))
+        return _load_spec_dims_by_scan(Path(path))
 
 
-def _load_diagonal_spec_instance_by_scan(path: Path) -> dict[str, int]:
+def load_diagonal_spec_instance(path: str | Path) -> dict[str, int]:
+    """Backward-compatible alias for older smoke-test scripts."""
+
+    return load_spec_dims(path)
+
+
+def _load_spec_dims_by_scan(path: Path) -> dict[str, int]:
     values: dict[str, int] = {}
     section: list[str] = []
 

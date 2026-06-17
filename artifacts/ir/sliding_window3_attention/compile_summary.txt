@@ -1,0 +1,7 @@
+kernel=sliding_window3_attention_kernel
+spec=specs/sliding_window3_attention_v0.1.yaml
+shape=(1, 1, 16, 8)
+dtype=float32
+grid=(16,)
+primary_ir=ttir
+secondary_ir=ttgir

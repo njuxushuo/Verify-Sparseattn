@@ -1,122 +1,108 @@
-# 第一个端到端 Verify Pipeline
+# 第一个端到端 Verify Pipeline（已迁移）
 
-当前已经串起来的输入：
+> 本文记录 diagonal bring-up 链路的当前状态。最初那条 `verify_diagonal.py -> verifier.py -> ttir.py` 的 diagonal 专用 proof/pattern-matching 链路已经移除，避免后续继续沿着错误方向扩展。
+
+## 当前保留的 diagonal 输入
 
 - spec：[specs/diagonal_sparse_attention_v0.1.yaml](/data0/xs/verify/specs/diagonal_sparse_attention_v0.1.yaml)
 - kernel：[src/sparse_verify/kernels/diagonal_attention.py](/data0/xs/verify/src/sparse_verify/kernels/diagonal_attention.py)
 - TTIR：[artifacts/ir/diagonal_sparse_attention/diagonal_attention_kernel.ttir](/data0/xs/verify/artifacts/ir/diagonal_sparse_attention/diagonal_attention_kernel.ttir)
-- verifier：[scripts/verify_diagonal.py](/data0/xs/verify/scripts/verify_diagonal.py)
 
-## 当前链路
-
-```text
-spec yaml
-  -> parse_diagonal_attn_spec
-  -> DiagonalAttnIR
-
-TTIR
-  -> extract_flat_copy_effect_from_ttir
-  -> FlatCopyKernelEffectIR
-
-DiagonalAttnIR + FlatCopyKernelEffectIR
-  -> verify_diagonal_sparse_attention
-  -> proof steps
-```
-
-## 当前 AttnIR
-
-文件：[src/sparse_verify/ir.py](/data0/xs/verify/src/sparse_verify/ir.py)
-
-当前 spec 被归一化为：
-
-```text
-DiagonalAttnIR(
-  batch=1,
-  q_heads=1,
-  kv_heads=1,
-  q_seq_len=128,
-  kv_seq_len=128,
-  value_dim=16
-)
-```
-
-数学含义：
+diagonal 仍然有价值，但只作为一个最小实例：
 
 ```text
 S(i) = {i}
-P(i,i) = 1
-O[0,0,i,dv] = V[0,0,i,dv]
+softmax over singleton => P(i,i)=1
+O[i,dv] = V[i,dv]
 ```
 
-## 当前 Kernel Effect IR
+这个退化结论不能代表一般 sparse attention verify。
 
-TTIR 被抽取为：
+## 当前验证入口
 
-```text
-FlatCopyKernelEffectIR(
-  n_elements=2048,
-  block_size=256,
-  source="v_ptr",
-  destination="o_ptr"
-)
-```
-
-语义：
-
-```text
-forall idx in [0, 2048):
-  O_flat[idx] = V_flat[idx]
-```
-
-## 当前证明
-
-运行：
+运行 kernel：
 
 ```bash
 conda activate verify
-python scripts/verify_diagonal.py
+python scripts/run_diagonal_kernel.py
 ```
 
-输出：
+dump IR：
+
+```bash
+conda activate verify
+python scripts/dump_diagonal_ir.py
+```
+
+解释 TTIR 低层 effect：
+
+```bash
+PYTHONPATH=src python3 scripts/interpret_ttir_effects.py diagonal
+```
+
+当前解释结果应包含：
 
 ```text
-verification status: pass
+store_count=1
+stores_by_base={'o_ptr': 1}
+loads_by_base={'v_ptr': 1}
+O[idx] = load(V[idx]) under idx < 2048
 ```
 
-证明步骤：
+通过新 checker 验证：
 
-1. 检查 flat-copy proof 的兼容性条件，例如 `Hq = Hkv`、`Q_CAP = KV_CAP`；
-2. kernel 覆盖的 flat domain `[0,2048)` 等于 output tensor element count；
-3. TTIR 模式匹配得到 `O_flat[idx] = V_flat[idx]`；
-4. flat index 可还原为 `idx = (((b*Hq + hq)*Q_CAP + i)*Dv + dv)`；
-5. diagonal spec 中 `S(i)={i}`，softmax 概率为 1；
-6. 因此 kernel effect refine spec output。
+```bash
+PYTHONPATH=src python3 scripts/check_ttir_effects.py diagonal
+```
 
-## 当前还缺什么
+## 已删除的旧链路
 
-这仍然只是第一个“小闭环”，还不是通用 verifier。主要缺口：
+以下文件已删除：
 
-1. **正式 YAML parser / schema validator**
-   当前为了避开 conda 环境缺 PyYAML，只写了临时维度读取函数。
+- `scripts/verify_diagonal.py`
+- `src/sparse_verify/verifier.py`
+- `src/sparse_verify/ttir.py`
+- `src/sparse_verify/spec_parser.py`
+- `src/sparse_verify/ir.py`
 
-2. **通用 AttnIR**
-   当前只有 `DiagonalAttnIR`，后续需要表达 dense、local、block sparse 的 `MaskPredicate` 和 `VisibleSet`。
+删除原因：
 
-3. **通用 TTIR parser**
-   当前 `ttir.py` 是模式匹配，不是 MLIR parser。它只识别当前 flat copy kernel。
+```text
+旧链路使用 diagonal 专用的 FlatCopyKernelEffectIR 和 TTIR 文本 pattern matching。
+它会鼓励把 diagonal 的 O=V 退化语义当成 verify 主线，
+也容易混淆 spec-internal check 与 kernel-vs-spec obligation。
+```
 
-4. **真正的 proof engine**
-   当前证明是手写规则。下一步应把 index/mask obligation 转成更机械的 checker，之后再接 SMT。
+现在 diagonal 只通过统一的新链路：
 
-5. **负例测试**
-   应该构造一个错误 kernel，例如 `O[idx] = V[idx+1]` 或少写最后一个 block，确认 verifier 能 fail 并给出原因。
+```text
+attn_spec
+  -> SlidingWindowSpecIR / AttentionSpecIR scaffold
 
-## 下一步建议
+TTIR
+  -> symbolic interpreter
+  -> LowLevelEffectIR
+  -> checker / future AttentionKernelEffectIR lifting
+```
 
-短期最有价值的步骤：
+## 负例
 
-1. 做一个坏 kernel，验证当前 pipeline 能报 fail；
-2. 把 verifier 输出改成 JSON/Markdown report；
-3. 把 `DiagonalAttnIR` 推广为更通用的 `AttentionSpecIR`；
-4. 支持第二个简单 spec：causal local window size = 1 或 block size = 1 的 block mask；
-5. 再考虑接 Z3/cvc5 证明 mask coverage。
+负例 kernel：
+
+- [src/sparse_verify/kernels/negative_shifted_diagonal_attention.py](/data0/xs/verify/src/sparse_verify/kernels/negative_shifted_diagonal_attention.py)
+
+它故意实现：
+
+```text
+O[idx] = V[idx + 1]
+```
+
+验证命令：
+
+```bash
+PYTHONPATH=src python3 scripts/check_ttir_effects.py \
+  specs/diagonal_sparse_attention_v0.1.yaml \
+  artifacts/ir/negative_shifted_diagonal_attention/negative_shifted_diagonal_attention_kernel.ttir
+```
+
+预期结果是 fail，失败点为 `diagonal_singleton_value`。

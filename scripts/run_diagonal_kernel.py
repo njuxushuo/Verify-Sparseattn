@@ -11,7 +11,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sparse_verify.config import load_diagonal_spec_instance
+from sparse_verify.config import load_spec_dims
 from sparse_verify.kernels.diagonal_attention import launch_diagonal_attention
 
 SPEC_PATH = ROOT / "specs" / "diagonal_sparse_attention_v0.1.yaml"
@@ -19,7 +19,7 @@ BLOCK_SIZE = 256
 
 
 def main() -> None:
-    instance = load_diagonal_spec_instance(SPEC_PATH)
+    instance = load_spec_dims(SPEC_PATH)
     shape = (
         instance["B"],
         instance["Hq"],

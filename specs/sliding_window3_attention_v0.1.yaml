@@ -1,0 +1,130 @@
+# Sparse Attention Semantic Spec v0.1
+#
+# 第二个用例：causal sliding-window sparse attention，窗口大小为 3。
+# 语义：
+#   每个 query token i attend 最近最多 3 个 key：
+#     S(b,hq,i) = { j | max(0, i - 2) <= j <= i }
+#   当前实例显式不包含 padding：valid_len = capacity。
+
+spec_version: "sparse_attn_semantics_v0.1"
+name: "sliding_window3_attention"
+description: "Causal sliding-window attention with left_window=2, so each row attends up to three keys."
+
+domains:
+  batch_size: 1
+
+  query:
+    capacity: 16
+    valid_len: 16
+    num_heads: 1
+
+  key_value:
+    capacity: 16
+    valid_len: 16
+    num_heads: 1
+
+  qk_dim: 8
+  value_dim: 8
+
+tensors:
+  Q:
+    shape: [1, 1, 16, 8]
+    element: "Q[b,hq,i,r]"
+  K:
+    shape: [1, 1, 16, 8]
+    element: "K[b,hkv,j,r]"
+  V:
+    shape: [1, 1, 16, 8]
+    element: "V[b,hkv,j,dv]"
+  O:
+    shape: [1, 1, 16, 8]
+    element: "O[b,hq,i,dv]"
+  LSE:
+    shape: [1, 1, 16]
+    element: "LSE[b,hq,i]"
+    optional: true
+
+head_mapping:
+  mode: "mha"
+  mapping_table: null
+
+visibility:
+  type: "sliding_window"
+  causal: true
+  use_sequence_lengths: true
+
+  token_mask:
+    name: "token_mask"
+    shape: [1, 1, 16, 16]
+    value_type: "bool"
+
+  block_mask:
+    name: "block_mask"
+    q_block_size: 1
+    kv_block_size: 1
+    head_binding: "q_head"
+    representation: "dense_block_bool"
+    dense_block_bool:
+      shape: [1, 1, 16, 16]
+      value_type: "bool"
+    block_index_list:
+      max_blocks_per_row: 3
+      num_blocks:
+        shape: [1, 1, 16]
+        element: "num_blocks[b,hm,qb]"
+      col_indices:
+        shape: [1, 1, 16, 3]
+        element: "col_indices[b,hm,qb,t]"
+      no_duplicates: true
+      sorted_indices_required: true
+
+  sliding_window:
+    mode: "causal_local"
+    left_window: 2
+    right_window: 0
+
+  sink_window:
+    num_sink_tokens: 0
+    recent_window: 0
+
+  empty_set_behavior: "forbidden"
+
+score:
+  scale: "1 / sqrt(D)"
+  bias: "none"
+  score_mod: "none"
+
+softmax:
+  stabilization: "max_subtract"
+
+outputs:
+  materialized:
+    - "O"
+
+numeric:
+  semantic_equivalence: "real_equivalence"
+  fp_error_policy:
+    mode: "not_checked"
+    tolerance: null
+
+definitions:
+  valid_query: "0 <= i < 16"
+  valid_key: "0 <= j < 16"
+  map_head: "map_head(hq) = hq"
+  visible_set: "S(b,hq,i) = { j | max(0, i - 2) <= j <= i }"
+  score: "score(b,hq,i,j) = dot(Q[b,hq,i,:], K[b,map_head(hq),j,:]) / sqrt(8)"
+  probability: "P(b,hq,i,j) = softmax(score(b,hq,i,j) over j in S(b,hq,i))"
+  output: "O[b,hq,i,dv] = sum_{j in S(b,hq,i)} P(b,hq,i,j) * V[b,map_head(hq),j,dv]"
+
+assumptions:
+  - "B = 1"
+  - "Q_CAP = 16"
+  - "KV_CAP = 16"
+  - "Lq = Q_CAP"
+  - "Lkv = KV_CAP"
+  - "Hq = 1"
+  - "Hkv = 1"
+  - "D = 8"
+  - "Dv = 8"
+  - "no padding in v0.1 sliding-window3 instance"
+  - "forall valid i. S(b,hq,i) = { j | max(0, i - 2) <= j <= i }"

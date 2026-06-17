@@ -1,0 +1,2 @@
+"""Attention-level verification scaffolding."""
+

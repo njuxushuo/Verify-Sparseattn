@@ -5,8 +5,8 @@ For diagonal attention, each query row has exactly one visible key: j = i.
 The softmax over a singleton set is 1, so the observable output is O[i, :] = V[i, :].
 
 The JIT kernel itself is parameterized by ``N_ELEMENTS`` and ``BLOCK_SIZE``.
-Concrete tensor rank, shape, dtype, and layout assumptions live in a binding
-file under ``kernel_bindings/``.
+The current scripts read concrete shape values from the spec instance and use a
+simple contiguous [B, H, L, D] layout.
 """
 
 from __future__ import annotations
@@ -49,19 +49,19 @@ def launch_diagonal_attention(
     """Launch the diagonal sparse-attention kernel for a concrete tensor layout.
 
     This launcher assumes Q/K/V are flattened-compatible logical tensors where
-    V and O share the same contiguous layout. The rank check is a binding-level
-    convention for the current [B, H, L, D] example, not an inherent restriction
+    V and O share the same contiguous layout. The rank check is a script/spec
+    convention for the current [B, H, L, D] examples, not an inherent restriction
     of the underlying Triton kernel.
     """
 
     if not q.is_cuda or not k.is_cuda or not v.is_cuda:
         raise ValueError("q, k, and v must be CUDA tensors")
     if q.ndim != 4:
-        raise ValueError("current binding expects tensors with logical shape [B, H, L, D]")
+        raise ValueError("current spec instance expects tensors with logical shape [B, H, L, D]")
     if q.shape != k.shape or q.shape != v.shape:
-        raise ValueError("current binding expects Q, K, and V to share shape")
+        raise ValueError("current spec instance expects Q, K, and V to share shape")
     if not v.is_contiguous():
-        raise ValueError("current binding expects V to be contiguous")
+        raise ValueError("current launcher expects V to be contiguous")
 
     o = torch.empty_like(v)
     n_elements = v.numel()

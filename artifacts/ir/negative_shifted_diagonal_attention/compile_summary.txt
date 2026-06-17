@@ -1,0 +1,7 @@
+kernel=negative_shifted_diagonal_attention_kernel
+spec=specs/diagonal_sparse_attention_v0.1.yaml
+shape=(1, 1, 128, 16)
+intentional_error=reads V[idx + 1] instead of V[idx]
+n_elements=2048
+block_size=256
+grid=(8,)

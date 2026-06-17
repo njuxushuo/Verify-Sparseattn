@@ -12,7 +12,7 @@ import triton
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sparse_verify.config import load_diagonal_spec_instance
+from sparse_verify.config import load_spec_dims
 from sparse_verify.kernels.diagonal_attention import diagonal_attention_kernel
 
 SPEC_PATH = ROOT / "specs" / "diagonal_sparse_attention_v0.1.yaml"
@@ -23,7 +23,7 @@ SECONDARY_IR = "ttgir"
 
 
 def main() -> None:
-    instance = load_diagonal_spec_instance(SPEC_PATH)
+    instance = load_spec_dims(SPEC_PATH)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
